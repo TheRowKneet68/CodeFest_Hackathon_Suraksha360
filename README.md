@@ -142,11 +142,6 @@ OPENAI_API_KEY=YOUR_OPENAI_API_KEY
 npm run dev
 ```
 
-Visit:
-
-```
-http://localhost:3000
-```
 
 ---
 
