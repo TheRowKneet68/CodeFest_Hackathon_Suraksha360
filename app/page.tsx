@@ -11,7 +11,8 @@ import {
   MessageCircleHeart, Send, X, Hospital, Clock, SearchX, PhoneCall, ShieldAlert,
   Check, FlaskConical, Mail, KeyRound, UserPlus, ArrowLeft, ClipboardList,
   Thermometer, Droplets, Weight, Ruler, Pill, Timer, AlertCircle, BellRing, TriangleAlert,
-  ShieldCheck, ShieldOff, UserCheck, UserX, CheckCheck, UserMinus
+  ShieldCheck, ShieldOff, UserCheck, UserX, CheckCheck, UserMinus,
+  Video, MessageSquare, CalendarClock, UserCircle
 } from "lucide-react";
 
 type Doctor = { name?: string; department?: string; hospital?: string; specialty?: string; qualification?: string; opd_timing?: string; photo_url?: string };
@@ -30,14 +31,63 @@ const STATIC_PRESCRIPTIONS: Prescription[] = [
   { id: "RX-005", medication_name: "Omeprazole 20mg", dosage: "20mg", frequency: "Once daily before breakfast", route: "Oral", start_date: "2026-07-10", end_date: "2026-08-10", status: "active", notes: "Take 30 minutes before eating.", times: ["07:00"] },
 ];
 
-function formatBold(text: string) {
-  const parts = text.split(/(\*[^*]+\*)/g);
-  return parts.map((part, i) => {
-    if (part.startsWith("*") && part.endsWith("*")) {
-      return <strong key={i}>{part.slice(1, -1)}</strong>;
+function renderMarkdown(text: string) {
+  const lines = text.split("\n");
+  const elements: React.ReactNode[] = [];
+  let listItems: React.ReactNode[] = [];
+  let orderedItems: React.ReactNode[] = [];
+  let key = 0;
+
+  const flushUnorderedList = () => {
+    if (listItems.length) {
+      elements.push(<ul key={key++} className="chat-md-list">{listItems}</ul>);
+      listItems = [];
     }
-    return part;
-  });
+  };
+  const flushOrderedList = () => {
+    if (orderedItems.length) {
+      elements.push(<ol key={key++} className="chat-md-olist">{orderedItems}</ol>);
+      orderedItems = [];
+    }
+  };
+
+  const renderInline = (t: string) => {
+    const parts: React.ReactNode[] = [];
+    const regex = /\*\*(.+?)\*\*|\*(.+?)\*/g;
+    let lastIdx = 0;
+    let m;
+    while ((m = regex.exec(t)) !== null) {
+      if (m.index > lastIdx) parts.push(t.slice(lastIdx, m.index));
+      if (m[1] !== undefined) parts.push(<strong key={key++}>{m[1]}</strong>);
+      else if (m[2] !== undefined) parts.push(<em key={key++}>{m[2]}</em>);
+      lastIdx = regex.lastIndex;
+    }
+    if (lastIdx < t.length) parts.push(t.slice(lastIdx));
+    return parts.length ? parts : t;
+  };
+
+  for (const line of lines) {
+    const h3Match = line.match(/^###\s+(.+)/);
+    const h2Match = line.match(/^##\s+(.+)/);
+    const h1Match = line.match(/^#\s+(.+)/);
+    const bulletMatch = line.match(/^\s*[-*]\s+(.+)/);
+    const orderedMatch = line.match(/^\s*\d+\.\s+(.+)/);
+
+    if (h3Match) { flushUnorderedList(); flushOrderedList(); elements.push(<h3 key={key++} className="chat-md-h3">{renderInline(h3Match[1])}</h3>); }
+    else if (h2Match) { flushUnorderedList(); flushOrderedList(); elements.push(<h2 key={key++} className="chat-md-h2">{renderInline(h2Match[1])}</h2>); }
+    else if (h1Match) { flushUnorderedList(); flushOrderedList(); elements.push(<h1 key={key++} className="chat-md-h1">{renderInline(h1Match[1])}</h1>); }
+    else if (bulletMatch) { flushOrderedList(); listItems.push(<li key={key++}>{renderInline(bulletMatch[1])}</li>); }
+    else if (orderedMatch) { flushUnorderedList(); orderedItems.push(<li key={key++}>{renderInline(orderedMatch[1])}</li>); }
+    else {
+      flushUnorderedList();
+      flushOrderedList();
+      const trimmed = line.trim();
+      if (trimmed) elements.push(<p key={key++} className="chat-md-p">{renderInline(trimmed)}</p>);
+    }
+  }
+  flushUnorderedList();
+  flushOrderedList();
+  return elements;
 }
 
 function calcBMI(weightKg: string, heightCm: string): string {
@@ -73,6 +123,7 @@ export default function PatientPortal() {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<{ role: "bot" | "user"; text: string; matches?: Disease[] }[]>([]);
   const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; title: string; message: string }[]>([]);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [authEmail, setAuthEmail] = useState("");
@@ -90,6 +141,10 @@ export default function PatientPortal() {
   type GrantedConsent = { id: string; doctor_id: string; doctor_name?: string; doctor_specialty?: string; granted_at: string; scope: string };
   const [consentRequests, setConsentRequests] = useState<ConsentRequest[]>([]);
   const [grantedConsents, setGrantedConsents] = useState<GrantedConsent[]>([]);
+  const [consultTab, setConsultTab] = useState<"video" | "chat" | "scheduled">("video");
+  const [selectedConsultDoctor, setSelectedConsultDoctor] = useState<Doctor | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
+  const [bookingConfirmed, setBookingConfirmed] = useState(false);
 
   const supabase = createClient();
   const todayLabel = new Intl.DateTimeFormat("en", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
@@ -355,10 +410,11 @@ export default function PatientPortal() {
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
+    if (!chatInput.trim() || chatLoading) return;
     const userText = chatInput.trim();
     setChatMessages(prev => [...prev, { role: "user", text: userText }]);
     setChatInput("");
+    setChatLoading(true);
 
     const updatedMessages = [...chatMessages, { role: "user" as const, text: userText }];
 
@@ -385,6 +441,8 @@ export default function PatientPortal() {
       }
     } catch {
       setChatMessages(prev => [...prev, { role: "bot", text: "Could not reach Swasthya AI. Please check your connection and try again." }]);
+    } finally {
+      setChatLoading(false);
     }
   };
 
@@ -481,7 +539,7 @@ export default function PatientPortal() {
     );
   }
 
-  const screenTitles: Record<string, string> = { home: "Overview", doctors: "Doctors", records: "Tests & Records", history: "Past Records", prescriptions: "Prescriptions", emergency: "Emergency", profile: "Profile" };
+  const screenTitles: Record<string, string> = { home: "Overview", doctors: "Doctors", records: "Tests & Records", history: "Past Records", prescriptions: "Prescriptions", emergency: "Emergency", profile: "Profile", consultation: "Online Consultation" };
   const userName = user.user_metadata?.full_name || user.email?.split("@")[0] || "Patient";
 
   return (
@@ -492,10 +550,11 @@ export default function PatientPortal() {
           <span><strong>Swasthya Sathi</strong><small>Patient portal</small></span>
         </Link>
         <nav className="side-nav">
-          {(["home", "doctors", "records", "history", "prescriptions", "emergency", "profile"] as const).map(s => (
+          {(["home", "doctors", "consultation", "records", "history", "prescriptions", "emergency", "profile"] as const).map(s => (
             <button key={s} className={`nav-item ${activeScreen === s ? "is-active" : ""}`} type="button" onClick={() => setActiveScreen(s)}>
               {s === "home" && <LayoutDashboard />}
               {s === "doctors" && <Stethoscope />}
+              {s === "consultation" && <Video />}
               {s === "records" && <FileHeart />}
               {s === "history" && <ClipboardList />}
               {s === "prescriptions" && <Pill />}
@@ -904,7 +963,13 @@ export default function PatientPortal() {
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {rx.times?.map((t, j) => (
                         <span key={j} className="tag" style={{ display: "flex", alignItems: "center", gap: 4 }}><Timer size={12} /> {t}</span>
-                      ))}
+              ))}
+              {chatLoading && (
+                <div className="chat-msg bot typing-indicator">
+                  <strong>Swasthya AI</strong>
+                  <div className="typing-dots"><span /><span /><span /></div>
+                </div>
+              )}
                     </div>
                     <button className="btn btn-secondary" type="button" onClick={() => showToast("Reminder set", `${rx.medication_name} reminders are active.`)} style={{ whiteSpace: "nowrap" }}><BellRing size={16} /> Reminder</button>
                   </div>
@@ -1084,6 +1149,161 @@ export default function PatientPortal() {
             </section>
           </section>
         )}
+
+        {activeScreen === "consultation" && (
+          <section>
+            <div className="section-intro">
+              <div>
+                <p className="eyebrow">Online Consultation</p>
+                <h1>Consult a doctor from home.</h1>
+                <p>Connect with verified doctors in Pokhara via video call, chat, or book a future appointment. No travel needed.</p>
+              </div>
+            </div>
+
+            <div className="consult-tabs">
+              <button className={`consult-tab-btn ${consultTab === "video" ? "is-active" : ""}`} type="button" onClick={() => { setConsultTab("video"); setSelectedConsultDoctor(null); setBookingConfirmed(false); }}><Video size={16} /> Video Call</button>
+              <button className={`consult-tab-btn ${consultTab === "chat" ? "is-active" : ""}`} type="button" onClick={() => { setConsultTab("chat"); setSelectedConsultDoctor(null); setBookingConfirmed(false); }}><MessageSquare size={16} /> Chat Consult</button>
+              <button className={`consult-tab-btn ${consultTab === "scheduled" ? "is-active" : ""}`} type="button" onClick={() => { setConsultTab("scheduled"); setSelectedConsultDoctor(null); setBookingConfirmed(false); }}><CalendarClock size={16} /> Scheduled</button>
+            </div>
+
+            {!selectedConsultDoctor ? (
+              <>
+                <div className="consult-availability-banner">
+                  <span className="status-dot is-ready" />
+                  <span>{doctors.filter((_, i) => i % 3 === 0).length} doctors available now</span>
+                  <span className="tag">Average wait: under 5 min</span>
+                </div>
+                <div className="doctor-grid">
+                  {doctors.filter((_, i) => i % 3 === 0).map((d, i) => (
+                    <article key={i} className="doctor-card consult-doctor-card">
+                      <div className="doctor-card-header">
+                        <img src={d.photo_url || "/profile.jpeg"} alt={`${d.name} profile`} width={58} height={58} />
+                        <div>
+                          <h3>{d.name}</h3>
+                          <p>{d.qualification || "Medical specialist"}</p>
+                        </div>
+                        <span className={`consult-status-dot ${i < 2 ? "online" : "busy"}`} />
+                      </div>
+                      <span className="pill">{d.department || "General"}</span>
+                      <p>{d.specialty || "Specialist care"}</p>
+                      <div className="consult-meta">
+                        <span><Hospital size={14} /> {d.hospital || "Hospital"}</span>
+                        <span><Clock size={14} /> {d.opd_timing || "Available"}</span>
+                      </div>
+                      <div className="consult-actions">
+                        {consultTab === "video" && (
+                          <button className="btn btn-primary btn-block" type="button" onClick={() => { setSelectedConsultDoctor(d); setBookingConfirmed(false); }}>
+                            <Video size={16} /> Start Video Call
+                          </button>
+                        )}
+                        {consultTab === "chat" && (
+                          <button className="btn btn-primary btn-block" type="button" onClick={() => { setSelectedConsultDoctor(d); setBookingConfirmed(false); }}>
+                            <MessageSquare size={16} /> Start Chat
+                          </button>
+                        )}
+                        {consultTab === "scheduled" && (
+                          <button className="btn btn-primary btn-block" type="button" onClick={() => { setSelectedConsultDoctor(d); setBookingConfirmed(false); }}>
+                            <CalendarClock size={16} /> Book Appointment
+                          </button>
+                        )}
+                        <button className="btn btn-ghost" type="button" onClick={() => showToast("Profile", `Viewing ${d.name}'s full profile.`)}>
+                          <UserCircle size={16} /> View Profile
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="consult-booking-panel">
+                <button className="btn btn-ghost" type="button" onClick={() => { setSelectedConsultDoctor(null); setSelectedSlot(null); setBookingConfirmed(false); }} style={{ marginBottom: 14 }}>
+                  <ArrowLeft size={16} /> Back to doctors
+                </button>
+
+                <div className="consult-selected-doctor">
+                  <img src={selectedConsultDoctor.photo_url || "/profile.jpeg"} alt={selectedConsultDoctor.name} width={72} height={72} />
+                  <div>
+                    <h2>{selectedConsultDoctor.name}</h2>
+                    <p>{selectedConsultDoctor.qualification || "Medical specialist"} · {selectedConsultDoctor.department || "General"}</p>
+                    <span className="pill">{selectedConsultDoctor.hospital || "Hospital"}</span>
+                  </div>
+                </div>
+
+                {bookingConfirmed ? (
+                  <div className="consult-confirmed">
+                    <div className="consult-confirmed-icon"><CheckCheck size={32} /></div>
+                    <h2>Appointment Confirmed!</h2>
+                    <p>Your {consultTab === "video" ? "video call" : consultTab === "chat" ? "chat consultation" : "appointment"} with <strong>{selectedConsultDoctor.name}</strong> is scheduled.</p>
+                    <div className="consult-confirmed-details">
+                      <div className="consult-detail-row"><CalendarPlus size={16} /><span>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</span></div>
+                      <div className="consult-detail-row"><Clock size={16} /><span>{selectedSlot || "In progress"}</span></div>
+                      <div className="consult-detail-row"><Stethoscope size={16} /><span>{selectedConsultDoctor.department || "General"}</span></div>
+                    </div>
+                    {consultTab === "video" && (
+                      <button className="btn btn-primary" type="button" onClick={() => showToast("Connecting", "Joining video call...")}>
+                        <Video size={16} /> Join Video Call Now
+                      </button>
+                    )}
+                    {consultTab === "chat" && (
+                      <button className="btn btn-primary" type="button" onClick={() => { setChatOpen(true); setSelectedConsultDoctor(null); setSelectedSlot(null); setBookingConfirmed(false); }}>
+                        <MessageSquare size={16} /> Open Chat
+                      </button>
+                    )}
+                    <button className="btn btn-secondary" type="button" onClick={() => { setSelectedConsultDoctor(null); setSelectedSlot(null); setBookingConfirmed(false); }}>
+                      Done
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="consult-slot-section">
+                      <h3>Select a time slot</h3>
+                      <p className="consult-slot-subtitle">Available slots for today</p>
+                      <div className="consult-slots">
+                        {["09:00 AM", "09:30 AM", "10:00 AM", "10:30 AM", "11:00 AM", "11:30 AM", "02:00 PM", "02:30 PM", "03:00 PM", "03:30 PM", "04:00 PM", "04:30 PM"].map(slot => {
+                          const isTaken = ["10:00 AM", "02:30 PM", "04:00 PM"].includes(slot);
+                          return (
+                            <button
+                              key={slot}
+                              className={`consult-slot ${selectedSlot === slot ? "is-selected" : ""} ${isTaken ? "is-taken" : ""}`}
+                              type="button"
+                              disabled={isTaken}
+                              onClick={() => setSelectedSlot(slot)}
+                            >
+                              <Clock size={14} /> {slot}
+                              {isTaken && <span className="slot-taken-label">Booked</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="consult-fee-row">
+                      <div>
+                        <strong>Consultation Fee</strong>
+                        <p>Payment is collected after the consultation</p>
+                      </div>
+                      <span className="consult-fee">NPR 500</span>
+                    </div>
+
+                    <button
+                      className="btn btn-primary btn-block"
+                      type="button"
+                      disabled={!selectedSlot}
+                      onClick={() => {
+                        if (selectedSlot) {
+                          setBookingConfirmed(true);
+                          showToast("Booked!", `Appointment with ${selectedConsultDoctor.name} at ${selectedSlot} confirmed.`);
+                        }
+                      }}
+                    >
+                      {consultTab === "video" ? <><Video size={16} /> Confirm Video Call</> : consultTab === "chat" ? <><MessageSquare size={16} /> Confirm Chat Session</> : <><CalendarClock size={16} /> Confirm Appointment</>}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
       <button className="chat-fab" type="button" onClick={() => setChatOpen(true)}><MessageCircleHeart /></button>
@@ -1103,7 +1323,7 @@ export default function PatientPortal() {
               {chatMessages.map((msg, i) => (
                 <div key={i} className={`chat-msg ${msg.role}`}>
                   {msg.role === "bot" && <strong>Swasthya AI</strong>}
-                  <span>{msg.role === "bot" ? formatBold(msg.text) : msg.text}</span>
+                  <div>{msg.role === "bot" ? renderMarkdown(msg.text) : msg.text}</div>
                   {msg.matches && msg.matches.map((d, j) => (
                     <div key={j} className="chat-match">
                       <strong>{j === 0 ? "Closest match" : `Match ${j + 1}`}: {d.name}</strong>
@@ -1119,8 +1339,8 @@ export default function PatientPortal() {
               ))}
             </div>
             <form className="chat-input-row" onSubmit={handleSendChat}>
-              <input type="text" placeholder="Describe your symptoms..." value={chatInput} onChange={e => setChatInput(e.target.value)} />
-              <button className="btn btn-primary" type="submit"><Send /></button>
+              <input type="text" placeholder={chatLoading ? "Swasthya AI is thinking..." : "Describe your symptoms..."} value={chatInput} onChange={e => setChatInput(e.target.value)} disabled={chatLoading} />
+              <button className="btn btn-primary" type="submit" disabled={chatLoading || !chatInput.trim()}><Send /></button>
             </form>
           </div>
         </div>
@@ -1130,6 +1350,7 @@ export default function PatientPortal() {
         <button className={activeScreen === "home" ? "is-active" : ""} type="button" onClick={() => setActiveScreen("home")}><LayoutDashboard /><span>Home</span></button>
         <button type="button" onClick={() => setChatOpen(true)}><MessageCircleHeart /><span>Check</span></button>
         <button className={activeScreen === "doctors" ? "is-active" : ""} type="button" onClick={() => setActiveScreen("doctors")}><Stethoscope /><span>Doctors</span></button>
+        <button className={activeScreen === "consultation" ? "is-active" : ""} type="button" onClick={() => setActiveScreen("consultation")}><Video /><span>Consult</span></button>
         <button className={activeScreen === "records" ? "is-active" : ""} type="button" onClick={() => setActiveScreen("records")}><FileHeart /><span>Tests</span></button>
       </nav>
 
