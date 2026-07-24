@@ -9,6 +9,8 @@ export const metadata: Metadata = {
   description: "Regional symptom guidance, trusted doctors, and diagnostic costs for patients in Pokhara.",
 };
 
+export const dynamic = "force-dynamic";
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning className={poppins.variable}>
