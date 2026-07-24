@@ -29,6 +29,16 @@ const STATIC_PRESCRIPTIONS: Prescription[] = [
   { id: "RX-005", medication_name: "Omeprazole 20mg", dosage: "20mg", frequency: "Once daily before breakfast", route: "Oral", start_date: "2026-07-10", end_date: "2026-08-10", status: "active", notes: "Take 30 minutes before eating.", times: ["07:00"] },
 ];
 
+function formatBold(text: string) {
+  const parts = text.split(/(\*[^*]+\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("*") && part.endsWith("*")) {
+      return <strong key={i}>{part.slice(1, -1)}</strong>;
+    }
+    return part;
+  });
+}
+
 function calcBMI(weightKg: string, heightCm: string): string {
   const w = parseFloat(weightKg);
   const h = parseFloat(heightCm);
@@ -1010,7 +1020,7 @@ export default function PatientPortal() {
               {chatMessages.map((msg, i) => (
                 <div key={i} className={`chat-msg ${msg.role}`}>
                   {msg.role === "bot" && <strong>Swasthya AI</strong>}
-                  <span>{msg.text}</span>
+                  <span>{msg.role === "bot" ? formatBold(msg.text) : msg.text}</span>
                   {msg.matches && msg.matches.map((d, j) => (
                     <div key={j} className="chat-match">
                       <strong>{j === 0 ? "Closest match" : `Match ${j + 1}`}: {d.name}</strong>
