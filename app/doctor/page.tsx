@@ -68,8 +68,22 @@ export default function DoctorDashboard() {
 
   type ConsentRequestItem = { id: string; patient_id: string; status: string; message?: string; created_at: string; patient_name?: string };
   type ConsentedPatient = { id: string; patient_id: string; granted_at: string; scope: string; patient_name?: string; patient_email?: string };
+  type PatientSummary = {
+    patient_id: string;
+    name: string;
+    email?: string;
+    blood_group?: string;
+    gender?: string;
+    latest_vitals?: { temperature?: number; blood_pressure_systolic?: number; blood_pressure_diastolic?: number; heart_rate?: number; spo2?: number; recorded_at?: string };
+    recent_records: { diagnosis?: string; visit_date?: string; status?: string }[];
+    active_rx_count: number;
+    last_visit?: string;
+    risk: "low" | "medium" | "high";
+  };
   const [consentRequests, setConsentRequests] = useState<ConsentRequestItem[]>([]);
   const [consentedPatients, setConsentedPatients] = useState<ConsentedPatient[]>([]);
+  const [patientSummaries, setPatientSummaries] = useState<Record<string, PatientSummary>>({});
+  const [summariesLoading, setSummariesLoading] = useState(false);
   const [patientSearch, setPatientSearch] = useState("");
   const [patientSearchResults, setPatientSearchResults] = useState<{ id: string; name: string; email?: string; blood_group?: string; gender?: string }[]>([]);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
@@ -130,19 +144,6 @@ export default function DoctorDashboard() {
     loadDoctorData();
   }, []);
 
-  useEffect(() => {
-    async function loadConsentData() {
-      if (!user) return;
-      const [requestsRes, consentsRes] = await Promise.all([
-        supabase.from("consent_requests").select("*, profiles!consent_requests_patient_id_fkey(name)").eq("doctor_id", user.id).order("created_at", { ascending: false }),
-        supabase.from("medical_history_consents").select("id, patient_id, granted_at, scope, profiles!medical_history_consents_patient_id_fkey(name, email)").eq("doctor_id", user.id).eq("is_revoked", false),
-      ]);
-      if (requestsRes.data) setConsentRequests(requestsRes.data.map(r => ({ id: r.id, patient_id: r.patient_id, status: r.status, message: r.message, created_at: r.created_at, patient_name: (r as any).profiles?.name })));
-      if (consentsRes.data) setConsentedPatients(consentsRes.data.map(c => ({ id: c.id, patient_id: c.patient_id, granted_at: c.granted_at, scope: c.scope, patient_name: (c as any).profiles?.name, patient_email: (c as any).profiles?.email })));
-    }
-    loadConsentData();
-  }, [user, supabase]);
-
   const tabTitles: Record<string, string> = {
     dashboard: "Dashboard",
     emergency: "Emergency Cases",
@@ -195,6 +196,81 @@ export default function DoctorDashboard() {
     });
     setPatientDataLoading(false);
   }, [supabase]);
+
+  const loadPatientSummaries = useCallback(async (patients: ConsentedPatient[]) => {
+    if (!patients.length) return;
+    setSummariesLoading(true);
+    const ids = patients.map(p => p.patient_id);
+
+    const [vitalsRes, recordsRes, rxRes] = await Promise.all([
+      supabase.from("vitals").select("*").in("patient_id", ids).order("recorded_at", { ascending: false }).limit(100),
+      supabase.from("health_records").select("*").in("patient_id", ids).order("visit_date", { ascending: false }).limit(100),
+      supabase.from("prescriptions").select("patient_id, status").in("patient_id", ids).eq("status", "active"),
+    ]);
+
+    const vitalsByPatient: Record<string, any[]> = {};
+    (vitalsRes.data || []).forEach(v => {
+      if (!vitalsByPatient[v.patient_id]) vitalsByPatient[v.patient_id] = [];
+      vitalsByPatient[v.patient_id].push(v);
+    });
+
+    const recordsByPatient: Record<string, any[]> = {};
+    (recordsRes.data || []).forEach(r => {
+      if (!recordsByPatient[r.patient_id]) recordsByPatient[r.patient_id] = [];
+      recordsByPatient[r.patient_id].push(r);
+    });
+
+    const rxCountByPatient: Record<string, number> = {};
+    (rxRes.data || []).forEach(r => {
+      rxCountByPatient[r.patient_id] = (rxCountByPatient[r.patient_id] || 0) + 1;
+    });
+
+    const summaries: Record<string, PatientSummary> = {};
+    patients.forEach(p => {
+      const vitals = vitalsByPatient[p.patient_id] || [];
+      const records = recordsByPatient[p.patient_id] || [];
+      const latest = vitals[0];
+      const riskLabels = records.map(r => (r.diagnosis || "").toLowerCase());
+      const risk: "low" | "medium" | "high" = riskLabels.some(d => d.includes("dengue") || d.includes("hypertension") || d.includes("diabetes") || d.includes("pneumonia")) ? "high" : riskLabels.some(d => d.includes("fever") || d.includes("infection") || d.includes("gastro")) ? "medium" : "low";
+
+      summaries[p.patient_id] = {
+        patient_id: p.patient_id,
+        name: p.patient_name || "Unknown",
+        email: p.patient_email,
+        latest_vitals: latest ? {
+          temperature: latest.temperature,
+          blood_pressure_systolic: latest.blood_pressure_systolic,
+          blood_pressure_diastolic: latest.blood_pressure_diastolic,
+          heart_rate: latest.heart_rate,
+          spo2: latest.spo2,
+          recorded_at: latest.recorded_at,
+        } : undefined,
+        recent_records: records.slice(0, 3).map(r => ({ diagnosis: r.diagnosis, visit_date: r.visit_date, status: r.status })),
+        active_rx_count: rxCountByPatient[p.patient_id] || 0,
+        last_visit: records[0]?.visit_date,
+        risk,
+      };
+    });
+    setPatientSummaries(summaries);
+    setSummariesLoading(false);
+  }, [supabase]);
+
+  useEffect(() => {
+    async function loadConsentData() {
+      if (!user) return;
+      const [requestsRes, consentsRes] = await Promise.all([
+        supabase.from("consent_requests").select("*, profiles!consent_requests_patient_id_fkey(name)").eq("doctor_id", user.id).order("created_at", { ascending: false }),
+        supabase.from("medical_history_consents").select("id, patient_id, granted_at, scope, profiles!medical_history_consents_patient_id_fkey(name, email)").eq("doctor_id", user.id).eq("is_revoked", false),
+      ]);
+      if (requestsRes.data) setConsentRequests(requestsRes.data.map(r => ({ id: r.id, patient_id: r.patient_id, status: r.status, message: r.message, created_at: r.created_at, patient_name: (r as any).profiles?.name })));
+      if (consentsRes.data) {
+        const mapped = consentsRes.data.map(c => ({ id: c.id, patient_id: c.patient_id, granted_at: c.granted_at, scope: c.scope, patient_name: (c as any).profiles?.name, patient_email: (c as any).profiles?.email }));
+        setConsentedPatients(mapped);
+        loadPatientSummaries(mapped);
+      }
+    }
+    loadConsentData();
+  }, [user, supabase, loadPatientSummaries]);
 
   const visiblePatients = filterByQuery(
     STATIC_PATIENTS,
@@ -666,21 +742,47 @@ export default function DoctorDashboard() {
                   <div><p className="eyebrow">Consented patients</p><h2>Patients who granted access</h2></div>
                   <span className="pill">{consentedPatients.length} active</span>
                 </div>
-                {consentedPatients.length > 0 ? (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    {consentedPatients.map(c => (
-                      <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)", cursor: "pointer" }} onClick={() => loadPatientData(c.patient_id)}>
-                        <span style={{ color: "var(--success)" }}><ShieldCheck size={20} /></span>
-                        <div style={{ flex: 1 }}>
-                          <strong style={{ color: "var(--ink)" }}>{c.patient_name || "Unknown patient"}</strong>
-                          <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>{c.patient_email || ""} · {c.scope} access</p>
-                          <span className="tag">Since {new Date(c.granted_at).toLocaleDateString()}</span>
-                        </div>
-                        <button className="btn btn-secondary" type="button" onClick={e => { e.stopPropagation(); loadPatientData(c.patient_id); }}>
-                          <FileHeart /> View records
-                        </button>
-                      </div>
-                    ))}
+                {summariesLoading ? (
+                  <p style={{ padding: 24, color: "var(--muted)", textAlign: "center" }}>Loading patient summaries...</p>
+                ) : consentedPatients.length > 0 ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                    {consentedPatients.map(c => {
+                      const s = patientSummaries[c.patient_id];
+                      const v = s?.latest_vitals;
+                      return (
+                        <article key={c.id} className="queue-card" style={{ cursor: "pointer" }} onClick={() => loadPatientData(c.patient_id)}>
+                          <div className="queue-main">
+                            <span className="avatar-initials">{initials(s?.name || "?")}</span>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                <h3>{s?.name || "Unknown patient"}</h3>
+                                <span className={`pill risk-${s?.risk || "low"}`}>{s?.risk || "low"} risk</span>
+                              </div>
+                              <p style={{ fontSize: "0.8rem", color: "var(--muted)", margin: 0 }}>
+                                {c.patient_email || ""}
+                                {s?.last_visit ? ` · Last visit: ${s.last_visit}` : ""}
+                              </p>
+                              <div className="meta-line" style={{ marginTop: 6 }}>
+                                {v?.temperature && <span className="tag"><Thermometer size={12} /> {v.temperature}°C</span>}
+                                {v?.blood_pressure_systolic && <span className="tag"><Activity size={12} /> {v.blood_pressure_systolic}/{v.blood_pressure_diastolic}</span>}
+                                {v?.heart_rate && <span className="tag"><HeartPulse size={12} /> {v.heart_rate} bpm</span>}
+                                {v?.spo2 && <span className="tag"><Droplets size={12} /> SpO2: {v.spo2}%</span>}
+                              </div>
+                              <div className="meta-line" style={{ marginTop: 4 }}>
+                                {s?.recent_records?.slice(0, 2).map((r, i) => (
+                                  <span key={i} className="tag">{r.diagnosis || "No diagnosis"} ({r.visit_date || "?"})</span>
+                                ))}
+                                {s && s.active_rx_count > 0 && <span className="tag"><Pill size={12} /> {s.active_rx_count} active RX</span>}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            <span style={{ color: "var(--success)" }}><ShieldCheck size={18} /></span>
+                            <span className="tag">Since {new Date(c.granted_at).toLocaleDateString()}</span>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="empty-state" style={{ padding: "24px 0" }}>
