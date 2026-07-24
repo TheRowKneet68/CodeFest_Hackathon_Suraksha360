@@ -9,7 +9,9 @@ import {
   HeartPulse, LayoutDashboard, UsersRound, Stethoscope, Brain,
   Search, CalendarDays, LogOut, Megaphone, FilePenLine, Siren,
   Building2, Clock, Hospital, FileSearch, SearchX, ArrowLeft,
-  PhoneCall, ShieldAlert, AlertTriangle, Pill, Plus, Trash2
+  PhoneCall, ShieldAlert, AlertTriangle, Pill, Plus, Trash2,
+  ShieldCheck, ShieldOff, UserCheck, UserX, CheckCheck, X, FileHeart,
+  ClipboardList, Activity, Thermometer, Droplets, Timer
 } from "lucide-react";
 
 type Doctor = { name?: string; department?: string; hospital?: string; specialty?: string; qualification?: string; opd_timing?: string; photo_url?: string };
@@ -63,6 +65,16 @@ export default function DoctorDashboard() {
   const [authLoading, setAuthLoading] = useState(true);
   const [docPrescriptions, setDocPrescriptions] = useState<DoctorPrescription[]>(DOCTOR_PRESCRIPTIONS);
   const [rxForm, setRxForm] = useState({ patient: "", medication: "", dosage: "", frequency: "Once daily", route: "Oral", notes: "" });
+
+  type ConsentRequestItem = { id: string; patient_id: string; status: string; message?: string; created_at: string; patient_name?: string };
+  type ConsentedPatient = { id: string; patient_id: string; granted_at: string; scope: string; patient_name?: string; patient_email?: string };
+  const [consentRequests, setConsentRequests] = useState<ConsentRequestItem[]>([]);
+  const [consentedPatients, setConsentedPatients] = useState<ConsentedPatient[]>([]);
+  const [patientSearch, setPatientSearch] = useState("");
+  const [patientSearchResults, setPatientSearchResults] = useState<{ id: string; name: string; email?: string; blood_group?: string; gender?: string }[]>([]);
+  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
+  const [selectedPatientData, setSelectedPatientData] = useState<{ vitals: any[]; prescriptions: any[]; records: any[] }>({ vitals: [], prescriptions: [], records: [] });
+  const [patientDataLoading, setPatientDataLoading] = useState(false);
 
   const supabase = createClient();
 
@@ -118,10 +130,24 @@ export default function DoctorDashboard() {
     loadDoctorData();
   }, []);
 
+  useEffect(() => {
+    async function loadConsentData() {
+      if (!user) return;
+      const [requestsRes, consentsRes] = await Promise.all([
+        supabase.from("consent_requests").select("*, profiles!consent_requests_patient_id_fkey(name)").eq("doctor_id", user.id).order("created_at", { ascending: false }),
+        supabase.from("medical_history_consents").select("id, patient_id, granted_at, scope, profiles!medical_history_consents_patient_id_fkey(name, email)").eq("doctor_id", user.id).eq("is_revoked", false),
+      ]);
+      if (requestsRes.data) setConsentRequests(requestsRes.data.map(r => ({ id: r.id, patient_id: r.patient_id, status: r.status, message: r.message, created_at: r.created_at, patient_name: (r as any).profiles?.name })));
+      if (consentsRes.data) setConsentedPatients(consentsRes.data.map(c => ({ id: c.id, patient_id: c.patient_id, granted_at: c.granted_at, scope: c.scope, patient_name: (c as any).profiles?.name, patient_email: (c as any).profiles?.email })));
+    }
+    loadConsentData();
+  }, [user, supabase]);
+
   const tabTitles: Record<string, string> = {
     dashboard: "Dashboard",
     emergency: "Emergency Cases",
     queue: "Patient Queue",
+    access: "Patient Access",
     prescriptions: "Prescriptions",
     directory: "Directory",
     insights: "Risk Insights",
@@ -131,6 +157,44 @@ export default function DoctorDashboard() {
     if (!query) return items;
     return items.filter(item => selector(item).toLowerCase().includes(query));
   }
+
+  const searchPatients = useCallback(async (term: string) => {
+    if (!term.trim()) { setPatientSearchResults([]); return; }
+    const { data, error } = await supabase.rpc("search_patients", { search_term: term });
+    if (!error && data) setPatientSearchResults(data as any);
+    else setPatientSearchResults([]);
+  }, [supabase]);
+
+  const requestAccess = useCallback(async (patientId: string, patientName: string) => {
+    if (!user) return;
+    const { error } = await supabase.from("consent_requests").insert({
+      patient_id: patientId,
+      doctor_id: user.id,
+      doctor_name: user.user_metadata?.full_name || "Doctor",
+      doctor_specialty: doctors[0]?.specialty || "General",
+      status: "pending",
+    });
+    if (error) { showToast("Error", error.message); return; }
+    showToast("Request sent", `Access request sent to ${patientName}. They will be notified to approve.`);
+    setPatientSearch("");
+    setPatientSearchResults([]);
+  }, [user, supabase, doctors, showToast]);
+
+  const loadPatientData = useCallback(async (patientId: string) => {
+    setSelectedPatientId(patientId);
+    setPatientDataLoading(true);
+    const [vitalsRes, rxRes, recordsRes] = await Promise.all([
+      supabase.from("vitals").select("*").eq("patient_id", patientId).order("recorded_at", { ascending: false }).limit(10),
+      supabase.from("prescriptions").select("*").eq("patient_id", patientId).order("prescribed_at", { ascending: false }).limit(20),
+      supabase.from("health_records").select("*").eq("patient_id", patientId).order("visit_date", { ascending: false }).limit(20),
+    ]);
+    setSelectedPatientData({
+      vitals: vitalsRes.data || [],
+      prescriptions: rxRes.data || [],
+      records: recordsRes.data || [],
+    });
+    setPatientDataLoading(false);
+  }, [supabase]);
 
   const visiblePatients = filterByQuery(
     STATIC_PATIENTS,
@@ -213,6 +277,7 @@ export default function DoctorDashboard() {
             { key: "dashboard", icon: <LayoutDashboard />, label: "Dashboard" },
             { key: "emergency", icon: <Siren />, label: "Emergency" },
             { key: "queue", icon: <UsersRound />, label: "Patient Queue" },
+            { key: "access", icon: <ShieldCheck />, label: "Patient Access" },
             { key: "prescriptions", icon: <Pill />, label: "Prescriptions" },
             { key: "directory", icon: <Stethoscope />, label: "Directory" },
             { key: "insights", icon: <Brain />, label: "Risk Insights" },
@@ -500,6 +565,204 @@ export default function DoctorDashboard() {
                 </div>
               </section>
             </div>
+          </section>
+        )}
+
+        {activeTab === "access" && (
+          <section className="doctor-tab is-active">
+            <div className="section-intro">
+              <p className="eyebrow">Patient access</p>
+              <h1>Manage patient record access</h1>
+              <p>Search for patients to request access to their medical history. Only patients who approve can be viewed.</p>
+            </div>
+
+            <div className="panel" style={{ marginBottom: 20 }}>
+              <div className="panel-header">
+                <div><p className="eyebrow">Search patients</p><h2>Find a patient</h2></div>
+              </div>
+              <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+                <label style={{ flex: 1 }}>
+                  <span>Search by patient name or email</span>
+                  <div style={{ position: "relative" }}>
+                    <Search size={16} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
+                    <input type="text" placeholder="e.g. Anita Poudel" value={patientSearch} onChange={e => { setPatientSearch(e.target.value); searchPatients(e.target.value); }} style={{ paddingLeft: 36 }} />
+                  </div>
+                </label>
+              </div>
+              {patientSearchResults.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+                  {patientSearchResults.map(p => {
+                    const alreadyConsented = consentedPatients.some(c => c.patient_id === p.id);
+                    const alreadyRequested = consentRequests.some(r => r.patient_id === p.id && r.status === "pending");
+                    return (
+                      <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)" }}>
+                        <span className="avatar-initials">{initials(p.name)}</span>
+                        <div style={{ flex: 1 }}>
+                          <strong style={{ color: "var(--ink)" }}>{p.name}</strong>
+                          <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>{p.email || ""} {p.blood_group ? `· ${p.blood_group}` : ""}</p>
+                        </div>
+                        {alreadyConsented ? (
+                          <span className="pill good" style={{ display: "flex", alignItems: "center", gap: 4 }}><ShieldCheck size={14} /> Access granted</span>
+                        ) : alreadyRequested ? (
+                          <span className="pill" style={{ display: "flex", alignItems: "center", gap: 4 }}><Timer size={14} /> Request pending</span>
+                        ) : (
+                          <button className="btn btn-primary" type="button" onClick={() => requestAccess(p.id, p.name)}>
+                            <ShieldCheck /> Request access
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {patientSearch && patientSearchResults.length === 0 && (
+                <div className="empty-state" style={{ padding: "16px 0" }}>
+                  <SearchX />
+                  <h3>No patients found</h3>
+                  <p>No matching patients found. Try a different name or email.</p>
+                </div>
+              )}
+            </div>
+
+            <div className="doctor-grid-layout">
+              <section className="panel">
+                <div className="panel-header">
+                  <div><p className="eyebrow">Requests</p><h2>Sent requests</h2></div>
+                  <span className="pill">{consentRequests.length} total</span>
+                </div>
+                {consentRequests.length > 0 ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    {consentRequests.map(req => (
+                      <div key={req.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)" }}>
+                        <div style={{ flex: 1 }}>
+                          <strong style={{ color: "var(--ink)" }}>{req.patient_name || "Unknown patient"}</strong>
+                          <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>
+                            {req.status === "pending" && "Waiting for patient approval"}
+                            {req.status === "approved" && "Patient approved access"}
+                            {req.status === "denied" && "Patient denied access"}
+                            {req.message ? ` · "${req.message}"` : ""}
+                          </p>
+                          <span className="tag">{new Date(req.created_at).toLocaleDateString()}</span>
+                        </div>
+                        <span className={`pill ${req.status === "approved" ? "good" : req.status === "denied" ? "" : ""}`}>
+                          {req.status === "pending" && <><Timer size={14} /> Pending</>}
+                          {req.status === "approved" && <><UserCheck size={14} /> Approved</>}
+                          {req.status === "denied" && <><UserX size={14} /> Denied</>}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-state" style={{ padding: "24px 0" }}>
+                    <ShieldOff size={28} />
+                    <h3>No requests sent</h3>
+                    <p>Search for a patient above and request access to view their medical history.</p>
+                  </div>
+                )}
+              </section>
+
+              <section className="panel accent-panel">
+                <div className="panel-header">
+                  <div><p className="eyebrow">Consented patients</p><h2>Patients who granted access</h2></div>
+                  <span className="pill">{consentedPatients.length} active</span>
+                </div>
+                {consentedPatients.length > 0 ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    {consentedPatients.map(c => (
+                      <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)", cursor: "pointer" }} onClick={() => loadPatientData(c.patient_id)}>
+                        <span style={{ color: "var(--success)" }}><ShieldCheck size={20} /></span>
+                        <div style={{ flex: 1 }}>
+                          <strong style={{ color: "var(--ink)" }}>{c.patient_name || "Unknown patient"}</strong>
+                          <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>{c.patient_email || ""} · {c.scope} access</p>
+                          <span className="tag">Since {new Date(c.granted_at).toLocaleDateString()}</span>
+                        </div>
+                        <button className="btn btn-secondary" type="button" onClick={e => { e.stopPropagation(); loadPatientData(c.patient_id); }}>
+                          <FileHeart /> View records
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-state" style={{ padding: "24px 0" }}>
+                    <ShieldOff size={28} />
+                    <h3>No access granted yet</h3>
+                    <p>Once a patient approves your request, their records will appear here.</p>
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {selectedPatientId && (
+              <section className="panel" style={{ marginTop: 20 }}>
+                <div className="panel-header">
+                  <div><p className="eyebrow">Patient data</p><h2>Medical history</h2></div>
+                  <button className="btn btn-secondary" type="button" onClick={() => setSelectedPatientId(null)}><X /> Close</button>
+                </div>
+                {patientDataLoading ? (
+                  <p style={{ padding: 24, color: "var(--muted)", textAlign: "center" }}>Loading patient data...</p>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                    {selectedPatientData.records.length > 0 && (
+                      <div>
+                        <strong style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}><ClipboardList size={16} /> Health records</strong>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {selectedPatientData.records.map((r: any, i: number) => (
+                            <div key={i} style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                                <span className="tag">{r.visit_date || "Unknown date"}</span>
+                                <span className="tag">{r.record_type || "visit"}</span>
+                              </div>
+                              <strong style={{ color: "var(--ink)" }}>{r.diagnosis || "No diagnosis"}</strong>
+                              <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--muted)" }}>{r.treatment || ""}</p>
+                              {r.notes && <p style={{ margin: "4px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>{r.notes}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {selectedPatientData.vitals.length > 0 && (
+                      <div>
+                        <strong style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}><Activity size={16} /> Vitals</strong>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {selectedPatientData.vitals.map((v: any, i: number) => (
+                            <div key={i} style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)" }}>
+                              <span className="tag">{v.recorded_at?.split("T")[0] || "Unknown"}</span>
+                              <div style={{ display: "flex", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+                                {v.temperature && <span className="tag"><Thermometer size={12} /> {v.temperature}°C</span>}
+                                {v.blood_pressure_systolic && <span className="tag"><Activity size={12} /> {v.blood_pressure_systolic}/{v.blood_pressure_diastolic}</span>}
+                                {v.heart_rate && <span className="tag"><HeartPulse size={12} /> {v.heart_rate} bpm</span>}
+                                {v.spo2 && <span className="tag"><Droplets size={12} /> SpO2: {v.spo2}%</span>}
+                              </div>
+                              {v.notes && <p style={{ margin: "4px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>{v.notes}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {selectedPatientData.prescriptions.length > 0 && (
+                      <div>
+                        <strong style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}><Pill size={16} /> Prescriptions</strong>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {selectedPatientData.prescriptions.map((rx: any, i: number) => (
+                            <div key={i} style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                                <strong style={{ color: "var(--ink)" }}>{rx.medication_name}</strong>
+                                <span className={`pill ${rx.status === "active" ? "good" : ""}`}>{rx.status || "active"}</span>
+                              </div>
+                              <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--muted)" }}>{rx.dosage || ""} {rx.frequency || ""} {rx.route ? `(${rx.route})` : ""}</p>
+                              {rx.notes && <p style={{ margin: "4px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>{rx.notes}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {selectedPatientData.records.length === 0 && selectedPatientData.vitals.length === 0 && selectedPatientData.prescriptions.length === 0 && (
+                      <div className="empty-state"><SearchX /><h3>No medical data found</h3><p>This patient has no recorded health data yet.</p></div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
           </section>
         )}
 

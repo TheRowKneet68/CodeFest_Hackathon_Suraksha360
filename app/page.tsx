@@ -10,7 +10,8 @@ import {
   ClipboardCheck, Activity, Building2, ReceiptText, Printer, Download,
   MessageCircleHeart, Send, X, Hospital, Clock, SearchX, PhoneCall, ShieldAlert,
   Check, FlaskConical, Mail, KeyRound, UserPlus, ArrowLeft, ClipboardList,
-  Thermometer, Droplets, Weight, Ruler, Pill, Timer, AlertCircle, BellRing, TriangleAlert
+  Thermometer, Droplets, Weight, Ruler, Pill, Timer, AlertCircle, BellRing, TriangleAlert,
+  ShieldCheck, ShieldOff, UserCheck, UserX, CheckCheck, UserMinus
 } from "lucide-react";
 
 type Doctor = { name?: string; department?: string; hospital?: string; specialty?: string; qualification?: string; opd_timing?: string; photo_url?: string };
@@ -85,6 +86,10 @@ export default function PatientPortal() {
   const [bandVitals, setBandVitals] = useState({ bp: "120/80", hr: "72", spo2: "98", temp: "98.6" });
   const [manualVitals, setManualVitals] = useState({ weight: "", height: "" });
   const [editingVital, setEditingVital] = useState<string | null>(null);
+  type ConsentRequest = { id: string; doctor_id: string; doctor_name: string; doctor_specialty?: string; status: string; message?: string; created_at: string };
+  type GrantedConsent = { id: string; doctor_id: string; doctor_name?: string; doctor_specialty?: string; granted_at: string; scope: string };
+  const [consentRequests, setConsentRequests] = useState<ConsentRequest[]>([]);
+  const [grantedConsents, setGrantedConsents] = useState<GrantedConsent[]>([]);
 
   const supabase = createClient();
   const todayLabel = new Intl.DateTimeFormat("en", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
@@ -219,6 +224,20 @@ export default function PatientPortal() {
       ]);
     }
     loadMedicalHistory();
+  }, [user, supabase]);
+
+  async function loadConsentData() {
+    if (!user) return;
+    const [requestsRes, consentsRes] = await Promise.all([
+      supabase.from("consent_requests").select("*").eq("patient_id", user.id).order("created_at", { ascending: false }),
+      supabase.from("medical_history_consents").select("id, doctor_id, granted_at, scope, profiles!medical_history_consents_doctor_id_fkey(name)").eq("patient_id", user.id).eq("is_revoked", false),
+    ]);
+    if (requestsRes.data) setConsentRequests(requestsRes.data as ConsentRequest[]);
+    if (consentsRes.data) setGrantedConsents(consentsRes.data.map(c => ({ id: c.id, doctor_id: c.doctor_id, doctor_name: (c as any).profiles?.name, doctor_specialty: "", granted_at: c.granted_at, scope: c.scope })));
+  }
+
+  useEffect(() => {
+    loadConsentData();
   }, [user, supabase]);
 
   const toggleTheme = () => {
@@ -988,6 +1007,70 @@ export default function PatientPortal() {
                   </div>
                 ))}
               </div>
+            </section>
+            <section className="panel">
+              <div className="panel-header">
+                <div><p className="eyebrow">Doctor access</p><h2>Manage doctor permissions</h2></div>
+              </div>
+              <p style={{ marginBottom: 16, color: "var(--muted)", fontSize: "0.9rem" }}>Doctors must request access to view your medical history. Approve or deny their requests below.</p>
+
+              {consentRequests.filter(r => r.status === "pending").length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <strong style={{ fontSize: "0.85rem", color: "var(--amber)" }}>Pending requests</strong>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
+                    {consentRequests.filter(r => r.status === "pending").map(req => (
+                      <div key={req.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: "var(--radius)", background: "var(--amber-soft)" }}>
+                        <div style={{ flex: 1 }}>
+                          <strong style={{ color: "var(--ink)" }}>{req.doctor_name}</strong>
+                          {req.doctor_specialty && <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>{req.doctor_specialty}</p>}
+                          {req.message && <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>"{req.message}"</p>}
+                          <span className="tag">Requested {new Date(req.created_at).toLocaleDateString()}</span>
+                        </div>
+                        <button className="btn btn-primary" type="button" onClick={async () => {
+                          await supabase.from("consent_requests").update({ status: "approved" }).eq("id", req.id);
+                          await loadConsentData();
+                          showToast("Access granted", `${req.doctor_name} can now view your medical history.`);
+                        }}><CheckCheck /> Approve</button>
+                        <button className="btn btn-secondary" type="button" onClick={async () => {
+                          await supabase.from("consent_requests").update({ status: "denied" }).eq("id", req.id);
+                          await loadConsentData();
+                          showToast("Request denied", `${req.doctor_name} cannot access your records.`);
+                        }}><X /> Deny</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {grantedConsents.length > 0 && (
+                <div>
+                  <strong style={{ fontSize: "0.85rem", color: "var(--success)" }}>Active access granted</strong>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
+                    {grantedConsents.map(c => (
+                      <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: "var(--radius)", background: "var(--surface-strong)" }}>
+                        <span style={{ color: "var(--success)" }}><ShieldCheck size={20} /></span>
+                        <div style={{ flex: 1 }}>
+                          <strong style={{ color: "var(--ink)" }}>{c.doctor_name || "Unknown doctor"}</strong>
+                          <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>Access: {c.scope} · Granted {new Date(c.granted_at).toLocaleDateString()}</p>
+                        </div>
+                        <button className="btn btn-secondary" type="button" onClick={async () => {
+                          await supabase.from("medical_history_consents").update({ is_revoked: true }).eq("id", c.id);
+                          setGrantedConsents(prev => prev.filter(g => g.id !== c.id));
+                          showToast("Access revoked", `${c.doctor_name} can no longer view your records.`);
+                        }}><ShieldOff /> Revoke</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {consentRequests.filter(r => r.status === "pending").length === 0 && grantedConsents.length === 0 && (
+                <div className="empty-state" style={{ padding: "24px 0" }}>
+                  <ShieldCheck size={32} />
+                  <h3>No access requests</h3>
+                  <p>When a doctor requests access to your records, it will appear here for you to approve or deny.</p>
+                </div>
+              )}
             </section>
             <section className="panel">
               <div className="panel-header">
