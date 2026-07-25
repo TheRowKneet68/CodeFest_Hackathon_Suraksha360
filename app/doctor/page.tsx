@@ -37,6 +37,17 @@ const DOCTOR_PRESCRIPTIONS: DoctorPrescription[] = [
   { id: "RX-D3", patientName: "Ram Kumar", medication: "Metformin 500mg", dosage: "500mg", frequency: "Twice daily with meals", route: "Oral", notes: "Continue current regimen. HbA1c check in 3 months.", date: "2026-07-23" },
 ];
 
+const DUMMY_PATIENTS = [
+  { id: "DUMMY-001", name: "Hari Sharma", email: "hari.sharma@example.com", blood_group: "A+", gender: "male" },
+  { id: "DUMMY-002", name: "Sunita Karki", email: "sunita.karki@example.com", blood_group: "O+", gender: "female" },
+  { id: "DUMMY-003", name: "Rajan Thapa", email: "rajan.thapa@example.com", blood_group: "B-", gender: "male" },
+  { id: "DUMMY-004", name: "Anita Poudel", email: "anita.poudel@example.com", blood_group: "AB+", gender: "female" },
+  { id: "DUMMY-005", name: "Ram Kumar", email: "ram.kumar@example.com", blood_group: "O-", gender: "male" },
+  { id: "DUMMY-006", name: "Sita Gurung", email: "sita.gurung@example.com", blood_group: "A-", gender: "female" },
+  { id: "DUMMY-007", name: "Bikash Magar", email: "bikash.magar@example.com", blood_group: "B+", gender: "male" },
+  { id: "DUMMY-008", name: "Maya Shrestha", email: "maya.shrestha@example.com", blood_group: "AB-", gender: "female" },
+];
+
 const STATIC_PATIENTS: Patient[] = [
   { id: "PAT-1024", name: "Anita Poudel", condition: "Hypertension", department: "Cardiology", risk: "medium", note: "BP log rising for three days", time: "09:10 AM", vitals: { bp: "158/95", hr: "88", temp: "98.6°F", spo2: "97%", rr: "18" } },
   { id: "PAT-1031", name: "Ram Kumar", condition: "Type 2 Diabetes", department: "General Medicine", risk: "low", note: "Follow-up glucose review", time: "09:35 AM", vitals: { bp: "126/82", hr: "74", temp: "98.4°F", spo2: "98%", rr: "16" } },
@@ -89,6 +100,7 @@ export default function DoctorDashboard() {
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [selectedPatientData, setSelectedPatientData] = useState<{ vitals: any[]; prescriptions: any[]; records: any[] }>({ vitals: [], prescriptions: [], records: [] });
   const [patientDataLoading, setPatientDataLoading] = useState(false);
+  const [reviewPatient, setReviewPatient] = useState<Patient | null>(null);
 
   const supabase = createClient();
 
@@ -161,9 +173,23 @@ export default function DoctorDashboard() {
 
   const searchPatients = useCallback(async (term: string) => {
     if (!term.trim()) { setPatientSearchResults([]); return; }
-    const { data, error } = await supabase.rpc("search_patients", { search_term: term });
-    if (!error && data) setPatientSearchResults(data as any);
-    else setPatientSearchResults([]);
+    const lower = term.toLowerCase();
+    const matchedDummy = DUMMY_PATIENTS.filter(p =>
+      p.name.toLowerCase().includes(lower) || p.email.toLowerCase().includes(lower)
+    );
+    let results: { id: string; name: string; email?: string; blood_group?: string; gender?: string }[] = [...matchedDummy];
+    try {
+      const { data, error } = await supabase.rpc("search_patients", { search_term: term });
+      if (!error && data) {
+        const dbResults = data as { id: string; name: string; email?: string; blood_group?: string; gender?: string }[];
+        for (const r of dbResults) {
+          if (!results.some(d => d.name.toLowerCase() === r.name.toLowerCase())) {
+            results.push(r);
+          }
+        }
+      }
+    } catch {}
+    setPatientSearchResults(results);
   }, [supabase]);
 
   const requestAccess = useCallback(async (patientId: string, patientName: string) => {
@@ -181,9 +207,43 @@ export default function DoctorDashboard() {
     setPatientSearchResults([]);
   }, [user, supabase, doctors, showToast]);
 
+  const DUMMY_PATIENT_DATA: Record<string, { vitals: any[]; prescriptions: any[]; records: any[] }> = {
+    "DUMMY-001": {
+      vitals: [
+        { recorded_at: "2026-07-24T09:00:00", temperature: 98.4, blood_pressure_systolic: 130, blood_pressure_diastolic: 85, heart_rate: 78, spo2: 97, notes: "Routine checkup" },
+        { recorded_at: "2026-07-17T10:00:00", temperature: 98.6, blood_pressure_systolic: 128, blood_pressure_diastolic: 82, heart_rate: 76, spo2: 98, notes: "Follow-up" },
+      ],
+      prescriptions: [
+        { medication_name: "Amlodipine 5mg", dosage: "5mg", frequency: "Once daily", route: "Oral", status: "active", notes: "For mild hypertension. Monitor BP." },
+        { medication_name: "Paracetamol 500mg", dosage: "500mg", frequency: "As needed", route: "Oral", status: "completed", notes: "For occasional headache." },
+      ],
+      records: [
+        { visit_date: "2026-07-24", record_type: "Checkup", diagnosis: "Mild Hypertension", treatment: "Lifestyle modification + Amlodipine", notes: "BP slightly elevated. Follow up in 2 weeks." },
+        { visit_date: "2026-07-10", record_type: "Consultation", diagnosis: "General weakness", treatment: "Vitamin supplements", notes: "Patient reported fatigue. Blood tests normal." },
+      ],
+    },
+    "DUMMY-002": {
+      vitals: [
+        { recorded_at: "2026-07-23T11:00:00", temperature: 100.2, blood_pressure_systolic: 118, blood_pressure_diastolic: 76, heart_rate: 92, spo2: 96, notes: "Fever for 2 days" },
+      ],
+      prescriptions: [
+        { medication_name: "Paracetamol 650mg", dosage: "650mg", frequency: "Every 6 hours", route: "Oral", status: "active", notes: "For fever. Stay hydrated." },
+      ],
+      records: [
+        { visit_date: "2026-07-23", record_type: "Emergency", diagnosis: "Viral Fever", treatment: "Antipyretics + fluids", notes: "Mild viral infection. Rest recommended." },
+      ],
+    },
+  };
+
   const loadPatientData = useCallback(async (patientId: string) => {
     setSelectedPatientId(patientId);
     setPatientDataLoading(true);
+    if (patientId.startsWith("DUMMY-")) {
+      const dummy = DUMMY_PATIENT_DATA[patientId] || { vitals: [], prescriptions: [], records: [] };
+      setSelectedPatientData(dummy);
+      setPatientDataLoading(false);
+      return;
+    }
     const [vitalsRes, rxRes, recordsRes] = await Promise.all([
       supabase.from("vitals").select("*").eq("patient_id", patientId).order("recorded_at", { ascending: false }).limit(10),
       supabase.from("prescriptions").select("*").eq("patient_id", patientId).order("prescribed_at", { ascending: false }).limit(20),
@@ -895,7 +955,7 @@ export default function DoctorDashboard() {
                         <td><span className={`pill risk-${p.risk}`}>{p.risk}</span></td>
                         <td>{p.time}</td>
                         <td>
-                          <button className="btn btn-secondary" type="button" onClick={() => showToast("Patient chart opened", `${p.name} is ready for review.`)}>
+                          <button className="btn btn-secondary" type="button" onClick={() => setReviewPatient(p)}>
                             <FileSearch /> Review
                           </button>
                         </td>
@@ -919,7 +979,7 @@ export default function DoctorDashboard() {
               {filteredDoctors.length ? filteredDoctors.map((d, i) => (
                 <article key={i} className="doctor-card">
                   <div className="doctor-card-header">
-                    <img src={d.photo_url || "/profile.jpeg"} alt={`${d.name} profile photo`} width={58} height={58} loading="lazy" />
+                    <img src={d.photo_url || "/HACK.jpg"} alt={`${d.name} profile photo`} width={58} height={58} loading="lazy" />
                     <div><h3>{d.name}</h3><p>{d.qualification || "Medical specialist"}</p></div>
                   </div>
                   <span className="pill">{d.department || "General"}</span>
@@ -958,6 +1018,88 @@ export default function DoctorDashboard() {
           </section>
         )}
       </main>
+
+      {reviewPatient && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.85)", backdropFilter: "blur(8px)" }} onClick={() => setReviewPatient(null)}>
+          <div style={{ background: "linear-gradient(135deg, #0d3b3e 0%, #145c5e 50%, #0a2e30 100%)", borderRadius: "var(--radius)", padding: 28, maxWidth: 520, width: "90%", maxHeight: "85vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.4)", position: "relative", color: "#e0f2f1" }} onClick={e => e.stopPropagation()}>
+            <button type="button" onClick={() => setReviewPatient(null)} style={{ position: "absolute", top: 14, right: 14, background: "rgba(255,255,255,0.1)", border: "none", cursor: "pointer", color: "#a0d2d0", padding: 6, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center" }}><X size={20} /></button>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 20 }}>
+              <div>
+                <h2 style={{ margin: 0, color: "#ffffff" }}>{reviewPatient.name}</h2>
+                <p style={{ margin: 0, fontSize: "0.85rem", color: "#80cbc4" }}>{reviewPatient.id}</p>
+              </div>
+              <span className={`pill risk-${reviewPatient.risk}`} style={{ marginLeft: "auto", fontSize: "0.85rem" }}>{reviewPatient.risk} risk</span>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 18 }}>
+              <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)" }}>
+                <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4", textTransform: "uppercase", letterSpacing: "0.05em" }}>Condition</p>
+                <strong style={{ color: "#e0f2f1" }}>{reviewPatient.condition}</strong>
+              </div>
+              <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)" }}>
+                <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4", textTransform: "uppercase", letterSpacing: "0.05em" }}>Department</p>
+                <strong style={{ color: "#e0f2f1" }}>{reviewPatient.department}</strong>
+              </div>
+              <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)" }}>
+                <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4", textTransform: "uppercase", letterSpacing: "0.05em" }}>Scheduled</p>
+                <strong style={{ color: "#e0f2f1" }}>{reviewPatient.time}</strong>
+              </div>
+              <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)" }}>
+                <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4", textTransform: "uppercase", letterSpacing: "0.05em" }}>Risk Level</p>
+                <strong style={{ color: reviewPatient.risk === "high" ? "#ef5350" : reviewPatient.risk === "medium" ? "#ffa726" : "#66bb6a" }}>{reviewPatient.risk === "high" ? "High / Critical" : reviewPatient.risk === "medium" ? "Medium / Moderate" : "Low / Stable"}</strong>
+              </div>
+            </div>
+
+            <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)", marginBottom: 18 }}>
+              <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4", textTransform: "uppercase", letterSpacing: "0.05em" }}>Triage Note</p>
+              <p style={{ margin: "4px 0 0", color: "#e0f2f1" }}>{reviewPatient.note}</p>
+            </div>
+
+            {reviewPatient.vitals && (
+              <div>
+                <p style={{ margin: "0 0 8px", fontSize: "0.8rem", color: "#80cbc4", textTransform: "uppercase", letterSpacing: "0.05em" }}>Vitals</p>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(100px, 1fr))", gap: 8 }}>
+                  {reviewPatient.vitals.bp && (
+                    <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)", textAlign: "center" }}>
+                      <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4" }}>BP</p>
+                      <strong style={{ fontSize: "1.1rem", color: "#ffffff" }}>{reviewPatient.vitals.bp}</strong>
+                    </div>
+                  )}
+                  {reviewPatient.vitals.hr && (
+                    <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)", textAlign: "center" }}>
+                      <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4" }}>Heart Rate</p>
+                      <strong style={{ fontSize: "1.1rem", color: "#ffffff" }}>{reviewPatient.vitals.hr} bpm</strong>
+                    </div>
+                  )}
+                  {reviewPatient.vitals.temp && (
+                    <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)", textAlign: "center" }}>
+                      <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4" }}>Temp</p>
+                      <strong style={{ fontSize: "1.1rem", color: "#ffffff" }}>{reviewPatient.vitals.temp}</strong>
+                    </div>
+                  )}
+                  {reviewPatient.vitals.spo2 && (
+                    <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)", textAlign: "center" }}>
+                      <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4" }}>SpO2</p>
+                      <strong style={{ fontSize: "1.1rem", color: "#ffffff" }}>{reviewPatient.vitals.spo2}</strong>
+                    </div>
+                  )}
+                  {reviewPatient.vitals.rr && (
+                    <div style={{ padding: "10px 14px", borderRadius: "var(--radius)", background: "rgba(255,255,255,0.08)", textAlign: "center" }}>
+                      <p style={{ margin: 0, fontSize: "0.75rem", color: "#80cbc4" }}>Resp Rate</p>
+                      <strong style={{ fontSize: "1.1rem", color: "#ffffff" }}>{reviewPatient.vitals.rr}/min</strong>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <button type="button" onClick={() => { setReviewPatient(null); showToast("Chart opened", `${reviewPatient.name}'s chart is now available.`); }} style={{ marginTop: 20, width: "100%", padding: "12px 0", border: "none", borderRadius: "var(--radius)", background: "linear-gradient(135deg, #26a69a, #00897b)", color: "#ffffff", fontWeight: 600, fontSize: "0.95rem", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+              <FileSearch /> Open Patient Chart
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="toast-region" aria-live="polite" aria-atomic="true">
         {toasts.map(t => (

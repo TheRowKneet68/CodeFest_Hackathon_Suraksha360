@@ -439,8 +439,9 @@ export default function PatientPortal() {
       } else {
         setChatMessages(prev => [...prev, { role: "bot", text: data.error || "Sorry, Swasthya AI encountered an error. Please try again." }]);
       }
-    } catch {
-      setChatMessages(prev => [...prev, { role: "bot", text: "Could not reach Swasthya AI. Please check your connection and try again." }]);
+    } catch (err: any) {
+      console.error("Chat fetch error:", err);
+      setChatMessages(prev => [...prev, { role: "bot", text: `Could not reach Swasthya AI. Please check your connection and try again. ${err?.message || ""}` }]);
     } finally {
       setChatLoading(false);
     }
@@ -764,7 +765,7 @@ export default function PatientPortal() {
               {filteredDoctors.length ? filteredDoctors.map((d, i) => (
                 <article key={i} className="doctor-card">
                   <div className="doctor-card-header">
-                    <img src={d.photo_url || "/profile.jpeg"} alt={`${d.name} profile`} width={58} height={58} />
+                    <img src={d.photo_url || "/HACK.jpg"} alt={`${d.name} profile`} width={58} height={58} />
                     <div><h3>{d.name}</h3><p>{d.qualification || "Medical specialist"}</p></div>
                   </div>
                   <span className="pill">{d.department || "General"}</span>
@@ -1024,20 +1025,47 @@ export default function PatientPortal() {
           <section className="profile-layout">
             <section className="panel profile-card">
               <div style={{ position: "relative" }}>
-                <img src={user.user_metadata?.avatar_url || "/profile.jpeg"} alt="Patient profile" width={108} height={108} style={{ borderRadius: "50%", objectFit: "cover" }} />
+                <img src={user.user_metadata?.avatar_url || "/HACK.jpg"} alt="Patient profile" width={108} height={108} style={{ borderRadius: "50%", objectFit: "cover" }} />
                 <label htmlFor="avatar-upload" style={{ position: "absolute", bottom: 0, right: 0, width: 32, height: 32, borderRadius: "50%", background: "var(--primary-strong)", color: "white", display: "grid", placeItems: "center", cursor: "pointer", fontSize: 14 }}>
                   <Download size={14} />
                 </label>
+                {user.user_metadata?.avatar_url && (
+                  <button onClick={async () => {
+                    const meta = { ...(user.user_metadata || {}) };
+                    delete meta.avatar_url;
+                    const { error } = await supabase.auth.updateUser({ data: meta });
+                    if (error) { showToast("Delete failed", error.message); return; }
+                    setUser(prev => prev ? { ...prev, user_metadata: meta } : null);
+                    showToast("Photo removed", "Your profile photo has been deleted.");
+                  }} style={{ position: "absolute", top: 0, right: 0, width: 28, height: 28, borderRadius: "50%", background: "#e53e3e", color: "white", display: "grid", placeItems: "center", cursor: "pointer", border: "none", fontSize: 14 }} title="Delete photo">
+                    <X size={14} />
+                  </button>
+                )}
                 <input id="avatar-upload" type="file" accept="image/*" style={{ display: "none" }} onChange={async e => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = async () => {
-                    const url = reader.result as string;
-                    const { error } = await supabase.auth.updateUser({ data: { avatar_url: url } });
-                    if (!error) { setUser(prev => prev ? { ...prev, user_metadata: { ...prev.user_metadata, avatar_url: url } } : null); showToast("Photo updated", "Your profile photo has been saved."); }
-                  };
-                  reader.readAsDataURL(file);
+                  try {
+                    const compressed = await new Promise<string>((resolve, reject) => {
+                      const img = new Image();
+                      img.onload = () => {
+                        const canvas = document.createElement("canvas");
+                        const MAX = 200;
+                        let w = img.width, h = img.height;
+                        if (w > h) { if (w > MAX) { h = Math.round((h * MAX) / w); w = MAX; } }
+                        else { if (h > MAX) { w = Math.round((w * MAX) / h); h = MAX; } }
+                        canvas.width = w;
+                        canvas.height = h;
+                        canvas.getContext("2d")!.drawImage(img, 0, 0, w, h);
+                        resolve(canvas.toDataURL("image/jpeg", 0.7));
+                      };
+                      img.onerror = () => reject(new Error("Failed to load image"));
+                      img.src = URL.createObjectURL(file);
+                    });
+                    const { error } = await supabase.auth.updateUser({ data: { avatar_url: compressed } });
+                    if (error) { showToast("Upload failed", error.message); return; }
+                    setUser(prev => prev ? { ...prev, user_metadata: { ...prev.user_metadata, avatar_url: compressed } } : null);
+                    showToast("Photo updated", "Your profile photo has been saved.");
+                  } catch { showToast("Upload failed", "Could not process the image."); }
                 }} />
               </div>
               <div>
@@ -1177,7 +1205,7 @@ export default function PatientPortal() {
                   {doctors.filter((_, i) => i % 3 === 0).map((d, i) => (
                     <article key={i} className="doctor-card consult-doctor-card">
                       <div className="doctor-card-header">
-                        <img src={d.photo_url || "/profile.jpeg"} alt={`${d.name} profile`} width={58} height={58} />
+                        <img src={d.photo_url || "/HACK.jpg"} alt={`${d.name} profile`} width={58} height={58} />
                         <div>
                           <h3>{d.name}</h3>
                           <p>{d.qualification || "Medical specialist"}</p>
@@ -1221,7 +1249,7 @@ export default function PatientPortal() {
                 </button>
 
                 <div className="consult-selected-doctor">
-                  <img src={selectedConsultDoctor.photo_url || "/profile.jpeg"} alt={selectedConsultDoctor.name} width={72} height={72} />
+                  <img src={selectedConsultDoctor.photo_url || "/HACK.jpg"} alt={selectedConsultDoctor.name} width={72} height={72} />
                   <div>
                     <h2>{selectedConsultDoctor.name}</h2>
                     <p>{selectedConsultDoctor.qualification || "Medical specialist"} · {selectedConsultDoctor.department || "General"}</p>
